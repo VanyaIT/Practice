@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Оптимизатор маршрутов</title>
+    {% if saved_yandex_key %}
+    <script src="https://api-maps.yandex.ru/2.1/?apikey={{ saved_yandex_key }}&lang=ru_RU" type="text/javascript"></script>
+    {% else %}
+    <script src="https://api-maps.yandex.ru/2.1/?lang=ru_RU" type="text/javascript"></script>
+    {% endif %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Оптимизатор маршрутов</h1>
+            <p class="subtitle">Оптимизация маршрутов с использованием YandexGPT</p>
+        </header>
+
+        <main>
+            <div class="settings-section">
+                <div class="settings-header" id="settings-toggle">
+                    <span>Настройки API</span>
+                    <span class="settings-arrow">&#9662;</span>
+                </div>
+                <div class="settings-content" id="settings-content">
+                    <div class="form-group">
+                        <label for="yandex-key">API-ключ Яндекс:</label>
+                        <input type="password" id="yandex-key" placeholder="AQVN~..." autocomplete="off" value="{{ saved_yandex_key or '' }}">
+                        <small>API-ключ сервисного аккаунта с ролью ai.languageModels.user</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="yandex-folder">Folder ID:</label>
+                        <input type="text" id="yandex-folder" placeholder="b1g..." autocomplete="off" value="{{ saved_yandex_folder or '' }}">
+                        <small>ID каталога в Yandex Cloud (обязательно для YandexGPT)</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="geocode-key">API-ключ Яндекс.Геокодера (опционально):</label>
+                        <input type="password" id="geocode-key" placeholder="Для геокодера..." autocomplete="off" value="{{ saved_geocode_key or '' }}">
+                        <small>Если пусто - используется локальная база адресов</small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="input-section">
+                <div class="optimization-mode-section">
+                    <label>Режим оптимизации:</label>
+                    <div class="mode-selector">
+                        <label class="mode-option">
+                            <input type="radio" name="optimization-mode" value="cloud" checked>
+                            <div class="mode-card">
+                                <div class="mode-icon">☁️</div>
+                                <div class="mode-title">Облачный (YandexGPT)</div>
+                                <div class="mode-desc">Использует API Яндекса</div>
+                            </div>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="optimization-mode" value="gpu">
+                            <div class="mode-card">
+                                <div class="mode-icon">🚀</div>
+                                <div class="mode-title">Локальный GPU</div>
+                                <div class="mode-desc">PyTorch + CUDA ускорение</div>
+                            </div>
+                        </label>
+                    </div>
+                    <div id="gpu-status" class="gpu-status" style="display: none;">
+                        <span class="status-indicator"></span>
+                        <span class="status-text">Проверка GPU...</span>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="start-point">Точка старта (опционально):</label>
+                    <input type="text" id="start-point" placeholder="г. Москва, ул. Тверская, д. 1" autocomplete="off">
+                    <small>Если указано, маршрут начнётся с этой точки</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="addresses">Адреса (по одному на строку):</label>
+                    <textarea id="addresses" rows="8" placeholder="г. Москва, ул. Тверская, д. 1
+г. Санкт-Петербург, Невский пр., д. 10
+г. Казань, ул. Баумана, д. 5"></textarea>
+                    <div class="excel-section">
+                        <label for="excel-file" class="btn-excel-upload">
+                            Загрузить из Excel
+                        </label>
+                        <input type="file" id="excel-file" accept=".xlsx,.xls" style="display: none;">
+                        <button id="download-template-btn" class="btn-template" type="button">
+                            Скачать шаблон
+                        </button>
+                    </div>
+                </div>
+
+                <div class="buttons">
+                    <button id="optimize-btn" class="btn-primary">
+                        <span class="btn-text">Оптимизировать маршрут</span>
+                        <span class="btn-loader" style="display: none;">Обработка...</span>
+                    </button>
+                    <button id="clear-btn" class="btn-secondary">Очистить</button>
+                </div>
+
+                <div id="error-message" class="error-message" style="display: none;"></div>
+            </div>
+
+            <div id="route-section" class="route-section" style="display: none;">
+                <h2>Оптимизированный маршрут</h2>
+                <div id="route-list" class="route-list"></div>
+                <div class="route-stats">
+                    <span id="total-points">Точек: 0</span>
+                    <span id="optimization-mode-badge" class="mode-badge"></span>
+                </div>
+                <div id="performance-metrics" class="performance-metrics" style="display: none;">
+                    <h3>📊 Метрики производительности</h3>
+                    <div class="metrics-grid">
+                        <div class="metric-card">
+                            <div class="metric-label">Общее расстояние</div>
+                            <div class="metric-value" id="metric-distance">-</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">Время выполнения</div>
+                            <div class="metric-value" id="metric-time">-</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">Устройство</div>
+                            <div class="metric-value" id="metric-device">-</div>
+                        </div>
+                        <div class="metric-card">
+                            <div class="metric-label">Метод оптимизации</div>
+                            <div class="metric-value" id="metric-method">-</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="route-actions">
+                    <button id="open-yandex-btn" class="btn-yandex" onclick="openInYandexMaps()">
+                        Открыть в Яндекс Картах
+                    </button>
+                    <div class="link-section">
+                        <input type="text" id="yandex-link" readonly placeholder="Ссылка на маршрут...">
+                        <button id="copy-link-btn" class="btn-copy" onclick="copyLink()">
+                            Копировать
+                        </button>
+                    </div>
+                </div>
+                <div class="map-section-inline">
+                    <div id="map"></div>
+                </div>
+            </div>
+        </main>
+
+        <footer>
+            <p>Оптимизация выполняется с помощью YandexGPT</p>
+        </footer>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/map.js') }}"></script>
+</body>
+</html>
